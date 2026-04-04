@@ -72,3 +72,6 @@ include = ["hierarchical_rag*"]
 
 [tool.setuptools_scm]
 write_to = "src/_version.py" 
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
