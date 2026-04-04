@@ -68,6 +68,7 @@ package-dir = {"" = "src"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
+include = ["hierarchical_rag*"]
 
 [tool.setuptools_scm]
 write_to = "src/_version.py" 
