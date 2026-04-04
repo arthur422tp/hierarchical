@@ -106,7 +106,13 @@ The demo app looks for processed corpus files under `data/data_processed/`:
 
 ## Development Checks
 
-Current supported checks:
+For local repository checks, install the project first:
+
+```bash
+pip install -e .[dev,app]
+```
+
+Then run the supported checks:
 
 ```bash
 pytest tests/test_public_imports.py tests/test_user_workflow.py tests/test_app_smoke.py -v
