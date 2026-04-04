@@ -1,46 +1,46 @@
+import os
+import pickle
+from pathlib import Path
+from time import perf_counter
+from typing import Any
+
+import numpy as np
+from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel
-from typing import List, Dict, Any
-import uvicorn
-import os
-from dotenv import load_dotenv
-import pickle
-import sys
-import numpy as np
-
-# 添加專案根目錄到路徑，以便引入其他模組
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-# 導入配置
-from app.config import (
-    APP_DIR, STATIC_DIR, DATA_DIR, 
-    MAX_TOKENS, CHUNK_SIZE, CHUNK_OVERLAP, MAX_CHUNKS,
-    CORS_ORIGINS, API_TITLE
-)
-
-# 導入檢索和生成模組
-from src.utils.word_embedding import WordEmbedding
-import src.retrieval.RAGTree_function as rf
-import src.retrieval.generated_function as gf
+from fastapi.staticfiles import StaticFiles
 from langchain_openai import ChatOpenAI
+from pydantic import BaseModel
 
-# 載入環境變數
+from app.config import (
+    API_TITLE,
+    APP_DIR,
+    CHUNK_OVERLAP,
+    CHUNK_SIZE,
+    CORS_ORIGINS,
+    DATA_DIR,
+    MAX_CHUNKS,
+    MAX_TOKENS,
+    STATIC_DIR,
+)
+from hierarchical_rag import WordEmbedding, create_ahc_tree, extraction_tree_search, tree_search
+
+
 load_dotenv()
 
 app = FastAPI(title=API_TITLE)
 
-# 應用狀態
+
 class AppState:
-    model = None
-    trees: Dict[str, Any] = {}
-    llm = None
+    def __init__(self) -> None:
+        self.model = None
+        self.trees: dict[str, Any] = {}
+        self.llm = None
+
 
 app.state.app_state = AppState()
 
-# Configure CORS
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
@@ -49,196 +49,194 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Mount static files
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
 
 class QueryRequest(BaseModel):
     query: str
     use_extraction: bool = False
-    text_name: str  # 添加文本名稱欄位
-    prompt_type: str = "task_oriented"  # 新增 prompt 類型欄位，預設為 task_oriented
+    text_name: str
+    prompt_type: str = "task_oriented"
+
 
 class QueryResponse(BaseModel):
     answer: str
-    retrieved_docs: List[str]
+    retrieved_docs: list[str]
+
 
 class TextListResponse(BaseModel):
-    available_texts: List[str]
+    available_texts: list[str]
 
-# 初始化模型和語言模型
+
+class GeneratedFunction:
+    @staticmethod
+    def _invoke(llm, prompt: str) -> str:
+        response = llm.invoke(prompt)
+        return getattr(response, "content", str(response))
+
+    @classmethod
+    def task_oriented(cls, query: str, llm, retrieved_docs: list[str]) -> str:
+        context = "\n\n".join(retrieved_docs)
+        prompt = (
+            "Use the retrieved context to answer the user query.\n\n"
+            f"Query:\n{query}\n\n"
+            f"Context:\n{context}"
+        )
+        return cls._invoke(llm, prompt)
+
+    @classmethod
+    def rag_cot(cls, query: str, llm, retrieved_docs: list[str]) -> str:
+        context = "\n\n".join(retrieved_docs)
+        prompt = (
+            "Answer the query step by step using only the retrieved context.\n\n"
+            f"Query:\n{query}\n\n"
+            f"Context:\n{context}"
+        )
+        return cls._invoke(llm, prompt)
+
+
 @app.on_event("startup")
 async def startup_event():
     try:
-        # 初始化embedding模型
-        word_embedding = WordEmbedding()
-        app.state.app_state.model = word_embedding.load_model()
-        print("詞嵌入模型已載入")
-        
-        # 初始化語言模型
-        api_key = os.getenv("OPENAI_API_KEY")
-        if not api_key:
-            print("警告：OPENAI_API_KEY 環境變數未設置")
-        else:
-            app.state.app_state.llm = ChatOpenAI(api_key=api_key)
-            print("OpenAI語言模型已載入")
-    except Exception as e:
-        print(f"初始化模型時發生錯誤: {str(e)}")
+        model_loader = WordEmbedding()
+        app.state.app_state.model = model_loader.load_model()
+    except Exception as exc:  # pragma: no cover - startup fallback for missing models
+        print(f"Failed to load embedding model: {exc}")
 
-def get_tree(text_name):
-    """
-    根據分開儲存的 embeddings 與 texts 建構檢索樹：
-    - {text_name}_embeddings.pkl：儲存 vectors
-    - {text_name}_texts.pkl：儲存 texts
-    """
-    if text_name not in app.state.app_state.trees:
+    api_key = os.getenv("OPENAI_API_KEY")
+    if api_key:
         try:
-            embeddings_path = os.path.join(DATA_DIR, f"{text_name}_embeddings.pkl")
-            texts_path = os.path.join(DATA_DIR, f"{text_name}.pkl")
+            app.state.app_state.llm = ChatOpenAI(api_key=api_key, max_tokens=MAX_TOKENS)
+        except Exception as exc:  # pragma: no cover - startup fallback for missing credentials
+            print(f"Failed to initialize OpenAI client: {exc}")
 
-            if not os.path.exists(embeddings_path):
-                raise FileNotFoundError(f"找不到向量檔案: {embeddings_path}")
-            if not os.path.exists(texts_path):
-                raise FileNotFoundError(f"找不到文本檔案: {texts_path}")
 
-            # 分別載入
-            with open(embeddings_path, 'rb') as f:
-                vectors = pickle.load(f)
-            with open(texts_path, 'rb') as f:
-                texts = pickle.load(f)
+def _load_llm():
+    if app.state.app_state.llm is not None:
+        return app.state.app_state.llm
 
-            if not isinstance(vectors, np.ndarray):
-                vectors = np.array(vectors)
+    api_key = os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        raise ValueError("OPENAI_API_KEY is required for /query requests.")
 
-            tree = rf.create_ahc_tree(vectors, texts)
-            app.state.app_state.trees[text_name] = tree
-            print(f"✅ 已建構檢索樹：{text_name}")
-        except Exception as e:
-            raise ValueError(f"❌ 建構檢索樹失敗 '{text_name}': {str(e)}")
+    app.state.app_state.llm = ChatOpenAI(api_key=api_key, max_tokens=MAX_TOKENS)
+    return app.state.app_state.llm
 
-    return app.state.app_state.trees[text_name]
 
-# 獲取可用的文本列表
-def get_available_texts():
-    try:
-        if not os.path.exists(DATA_DIR):
-            print(f"警告：目錄不存在: {DATA_DIR}")
-            return []
+def _load_model():
+    if app.state.app_state.model is not None:
+        return app.state.app_state.model
 
-        files = os.listdir(DATA_DIR)
-        texts = set(f.replace('.pkl', '') for f in files if f.endswith('.pkl'))
-        embeddings = set(f.replace('_embeddings.pkl', '') for f in files if f.endswith('_embeddings.pkl'))
+    model_loader = WordEmbedding()
+    app.state.app_state.model = model_loader.load_model()
+    return app.state.app_state.model
 
-        available = sorted(list(texts & embeddings))  # 交集，確保兩個都存在
-        return available
-    except Exception as e:
-        print(f"無法獲取文本列表: {str(e)}")
+
+def _tree_paths(text_name: str) -> tuple[Path, Path]:
+    embeddings_path = DATA_DIR / f"{text_name}_embeddings.pkl"
+    texts_path = DATA_DIR / f"{text_name}.pkl"
+    return embeddings_path, texts_path
+
+
+def get_tree(text_name: str):
+    if text_name in app.state.app_state.trees:
+        return app.state.app_state.trees[text_name]
+
+    embeddings_path, texts_path = _tree_paths(text_name)
+    if not embeddings_path.exists():
+        raise FileNotFoundError(f"Missing embeddings file: {embeddings_path}")
+    if not texts_path.exists():
+        raise FileNotFoundError(f"Missing text file: {texts_path}")
+
+    with embeddings_path.open("rb") as embeddings_file:
+        vectors = pickle.load(embeddings_file)
+    with texts_path.open("rb") as texts_file:
+        texts = pickle.load(texts_file)
+
+    if not isinstance(vectors, np.ndarray):
+        vectors = np.array(vectors)
+
+    tree = create_ahc_tree(vectors, texts)
+    app.state.app_state.trees[text_name] = tree
+    return tree
+
+
+def get_available_texts() -> list[str]:
+    if not DATA_DIR.exists():
         return []
+
+    files = list(DATA_DIR.iterdir())
+    texts = {file.stem for file in files if file.suffix == ".pkl" and not file.name.endswith("_embeddings.pkl")}
+    embeddings = {
+        file.name.removesuffix("_embeddings.pkl")
+        for file in files
+        if file.name.endswith("_embeddings.pkl")
+    }
+    return sorted(texts & embeddings)
+
 
 @app.get("/", response_class=HTMLResponse)
 async def read_root():
+    index_path = STATIC_DIR / "index.html"
     try:
-        index_path = os.path.join(STATIC_DIR, "index.html")
-        with open(index_path, "r", encoding="utf-8") as f:
-            return f.read()
-    except FileNotFoundError:
-        raise HTTPException(status_code=500, detail="Static files not found. Please ensure the app/static directory exists with index.html")
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error reading static files: {str(e)}")
+        return index_path.read_text(encoding="utf-8")
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=500, detail="Static UI file not found.") from exc
+
 
 @app.get("/available-texts", response_model=TextListResponse)
 async def get_texts():
-    try:
-        texts = get_available_texts()
-        print(f"可用文本: {texts}")
-        return TextListResponse(available_texts=texts)
-    except Exception as e:
-        print(f"獲取文本列表時發生錯誤: {str(e)}")
-        # 如果出現錯誤，返回預設值
-        return TextListResponse(available_texts=["民法總則", "土地法與都市計畫法"])
+    return TextListResponse(available_texts=get_available_texts())
+
 
 @app.post("/query", response_model=QueryResponse)
 async def process_query(request: QueryRequest):
+    if not request.query.strip():
+        raise HTTPException(status_code=400, detail="Query must not be empty.")
+
     try:
-        # ✅ 防呆處理：強制將輸入轉為純文字
-        def normalize_query(query):
-            if isinstance(query, list):
-                return " ".join(map(str, query))
-            if not isinstance(query, str):
-                return str(query)
-            return query
-
-        normalized_query = normalize_query(request.query)
-        
-        # 檢查模型是否已初始化
-        if app.state.app_state.model is None:
-            word_embedding = WordEmbedding()
-            app.state.app_state.model = word_embedding.load_model()
-            print("詞嵌入模型已重新載入")
-        
-        # 檢查語言模型是否已初始化
-        if app.state.app_state.llm is None:
-            api_key = os.getenv("OPENAI_API_KEY")
-            if not api_key:
-                raise ValueError("OPENAI_API_KEY 環境變數未設置，請確認 .env 檔案")
-            app.state.app_state.llm = ChatOpenAI(api_key=api_key, max_tokens=MAX_TOKENS)
-            print("語言模型已重新載入")
-        
-        print(f"接收查詢: {normalized_query}, 文本: {request.text_name}, 使用提取: {request.use_extraction}")
-
-        # 獲取檢索樹
+        model = _load_model()
+        llm = _load_llm()
         tree = get_tree(request.text_name)
+    except (FileNotFoundError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-        start_time = __import__('time').time()
-        
-        # 創建 GeneratedFunction 實例
-        generator = gf.GeneratedFunction()
-
-        # 執行檢索與生成
-        if request.use_extraction:
-            print("使用提取方法進行檢索...")
-            retrieved_docs = rf.extraction_tree_search(tree, normalized_query, app.state.app_state.model,
-                                                     CHUNK_SIZE, CHUNK_OVERLAP, app.state.app_state.llm, MAX_CHUNKS)
-            if request.prompt_type == "cot":
-                answer = generator.RAG_CoT(normalized_query, retrieved_docs, app.state.app_state.llm)
-            else:
-                answer = generator.LLM_Task_Oriented(normalized_query, app.state.app_state.llm, retrieved_docs)
-        else:
-            print("使用直接檢索方法...")
-            retrieved_docs = rf.tree_search(tree, normalized_query, app.state.app_state.model,
-                                           CHUNK_SIZE, CHUNK_OVERLAP, MAX_CHUNKS)
-            if request.prompt_type == "cot":
-                answer = generator.RAG_CoT(normalized_query, retrieved_docs, app.state.app_state.llm)
-            else:
-                answer = generator.LLM_Task_Oriented(normalized_query, app.state.app_state.llm, retrieved_docs)
-
-        elapsed_time = __import__('time').time() - start_time
-        print(f"檢索和生成完成，耗時: {elapsed_time:.2f}秒")
-
-        return QueryResponse(
-            answer=answer,
-            retrieved_docs=retrieved_docs
+    start = perf_counter()
+    if request.use_extraction:
+        retrieved_docs = extraction_tree_search(
+            tree,
+            request.query,
+            model,
+            CHUNK_SIZE,
+            CHUNK_OVERLAP,
+            llm,
+            MAX_CHUNKS,
+        )
+    else:
+        retrieved_docs = tree_search(
+            tree,
+            request.query,
+            model,
+            CHUNK_SIZE,
+            CHUNK_OVERLAP,
+            MAX_CHUNKS,
         )
 
-    except ValueError as e:
-        print(f"值錯誤: {str(e)}")
-        raise HTTPException(status_code=400, detail=str(e))
-    except Exception as e:
-        print(f"處理查詢時發生錯誤: {str(e)}")
-        import traceback
-        traceback.print_exc()
-        raise HTTPException(status_code=500, detail=str(e))
+    if request.prompt_type == "cot":
+        answer = GeneratedFunction.rag_cot(request.query, llm, retrieved_docs)
+    else:
+        answer = GeneratedFunction.task_oriented(request.query, llm, retrieved_docs)
+
+    duration = perf_counter() - start
+    print(f"/query completed in {duration:.2f}s")
+
+    return QueryResponse(answer=answer, retrieved_docs=retrieved_docs)
 
 
 if __name__ == "__main__":
-    # Ensure the static directory exists
-    if not os.path.exists(STATIC_DIR):
-        os.makedirs(STATIC_DIR)
-        
-    # 啟動時打印一些診斷信息
-    print(f"APP_DIR: {APP_DIR}")
-    print(f"DATA_DIR: {DATA_DIR}")
-    print(f"DATA_DIR 存在: {os.path.exists(DATA_DIR)}")
-    if os.path.exists(DATA_DIR):
-        print(f"DATA_DIR 內容: {os.listdir(DATA_DIR)}")
-    
-    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True) 
+    os.makedirs(APP_DIR, exist_ok=True)
+    os.makedirs(STATIC_DIR, exist_ok=True)
+
+    import uvicorn
+
+    uvicorn.run("app.main:app", host="0.0.0.0", port=8000, reload=True)
