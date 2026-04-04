@@ -32,6 +32,27 @@ load_dotenv()
 app = FastAPI(title=API_TITLE)
 
 
+def _create_chat_llm() -> ChatOpenAI:
+    api_key = os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        raise ValueError("OPENAI_API_KEY is required for /query requests.")
+
+    kwargs = {"api_key": api_key, "max_tokens": MAX_TOKENS}
+    if os.getenv("OPENAI_MODEL"):
+        kwargs["model"] = os.getenv("OPENAI_MODEL")
+    if os.getenv("OPENAI_TEMPERATURE"):
+        try:
+            kwargs["temperature"] = float(os.getenv("OPENAI_TEMPERATURE"))
+        except ValueError:
+            pass
+    if os.getenv("OPENAI_TOP_P"):
+        try:
+            kwargs["top_p"] = float(os.getenv("OPENAI_TOP_P"))
+        except ValueError:
+            pass
+    return ChatOpenAI(**kwargs)
+
+
 class AppState:
     def __init__(self) -> None:
         self.model = None
@@ -100,26 +121,20 @@ async def startup_event():
     try:
         model_loader = WordEmbedding()
         app.state.app_state.model = model_loader.load_model()
-    except Exception as exc:  # pragma: no cover - startup fallback for missing models
+    except Exception as exc:  # pragma: no cover
         print(f"Failed to load embedding model: {exc}")
 
-    api_key = os.getenv("OPENAI_API_KEY")
-    if api_key:
+    if os.getenv("OPENAI_API_KEY"):
         try:
-            app.state.app_state.llm = ChatOpenAI(api_key=api_key, max_tokens=MAX_TOKENS)
-        except Exception as exc:  # pragma: no cover - startup fallback for missing credentials
+            app.state.app_state.llm = _create_chat_llm()
+        except Exception as exc:  # pragma: no cover
             print(f"Failed to initialize OpenAI client: {exc}")
 
 
 def _load_llm():
     if app.state.app_state.llm is not None:
         return app.state.app_state.llm
-
-    api_key = os.getenv("OPENAI_API_KEY")
-    if not api_key:
-        raise ValueError("OPENAI_API_KEY is required for /query requests.")
-
-    app.state.app_state.llm = ChatOpenAI(api_key=api_key, max_tokens=MAX_TOKENS)
+    app.state.app_state.llm = _create_chat_llm()
     return app.state.app_state.llm
 
 
