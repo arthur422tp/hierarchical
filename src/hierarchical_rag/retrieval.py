@@ -140,7 +140,7 @@ def collect_leaf_texts(node):
 def query_tree(root, query, model):
     most_similar_node = find_most_similar_node(root, query, model)
     if most_similar_node.left is None and most_similar_node.right is None:
-        return collect_leaf_texts(root)
+        return [most_similar_node.text], [most_similar_node.vector]
     return collect_leaf_texts(most_similar_node)
 
 
