@@ -6,7 +6,7 @@ recursive-include src *.py
 recursive-include src *.txt
 recursive-include src *.md
 exclude app/*
-exclude data/*
+prune data
 exclude Dockerfile
 exclude docker-compose.yml
 exclude *.bat

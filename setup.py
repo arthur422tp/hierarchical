@@ -29,7 +29,7 @@ setup(
         "Source Code": "https://github.com/arthur422tp/hierarchical",
         "arXiv Paper": "https://arxiv.org/abs/2506.13607",
     },
-    packages=find_packages(where="src"),
+    packages=find_packages(where="src", include=["hierarchical_rag*"]),
     package_dir={"": "src"},
     classifiers=[
         "Development Status :: 3 - Alpha",

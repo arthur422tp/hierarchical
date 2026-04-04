@@ -152,6 +152,7 @@ dmypy.json
 # Local development
 local_config.py
 local_settings.py
+.worktrees/
 
 # Package build artifacts
 *.whl
