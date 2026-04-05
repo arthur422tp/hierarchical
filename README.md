@@ -8,6 +8,7 @@ The supported public workflow is intentionally small:
 - Create a retrieval tree with `create_ahc_tree(...)`.
 - Query that tree with `tree_search(...)` or `extraction_tree_search(...)`.
 - Reuse the same public API from the demo app and from external projects.
+- Use retrieval-augmented generation workflows on top of the retrieved passages when you connect an LLM in the demo app or your own application.
 
 ## Install
 
