@@ -2,6 +2,8 @@
 
 **Application on Taiwanese Regulations**
 
+**English** | [繁體中文](README.zh-TW.md)
+
 Research code accompanying the 2025 master's thesis of **Chia-Heng Yu (余嘉恆)**, Department of Mathematical Sciences, National Chengchi University, and the preprint by Chia-Heng Yu and Yen-Lung Tsai.
 
 [![arXiv](https://img.shields.io/badge/arXiv-2506.13607-b31b1b.svg)](https://arxiv.org/abs/2506.13607)
