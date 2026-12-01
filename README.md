@@ -2,13 +2,12 @@
 
 **Application on Taiwanese Regulations**
 
-Research code accompanying the 2025 master's thesis of **Chia-Heng Yu (余嘉恆)**, Department of Mathematical Sciences, National Chengchi University, and the preprint by Chia-Heng Yu and Yen-Lung Tsai.
 
 [![arXiv](https://img.shields.io/badge/arXiv-2506.13607-b31b1b.svg)](https://arxiv.org/abs/2506.13607)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 - **Preprint:** [arXiv:2506.13607](https://arxiv.org/abs/2506.13607) · [PDF](https://arxiv.org/pdf/2506.13607) · [HTML](https://arxiv.org/html/2506.13607v1)
-- **Master's thesis:** [NCCU institutional repository](https://thesis.lib.nccu.edu.tw/thesis/detail/fab3ec3f01eb7bfa55ca585d063646db/) (基於階層式聚類的文本檢索樹於增強式生成系統之應用：以台灣法規為例)
+
 
 ## Research motivation
 
