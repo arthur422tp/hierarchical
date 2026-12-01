@@ -2,6 +2,8 @@
 
 **Application on Taiwanese Regulations**
 
+**English** | [繁體中文](README.zh-TW.md)
+
 
 [![arXiv](https://img.shields.io/badge/arXiv-2506.13607-b31b1b.svg)](https://arxiv.org/abs/2506.13607)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
