@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "Please cite the associated preprint when using this research code."
+title: "Tree-Based Text Retrieval via Hierarchical Clustering in RAG Frameworks: Application on Taiwanese Regulations"
+type: software
+authors:
+  - family-names: Yu
+    given-names: Chia-Heng
+repository-code: "https://github.com/arthur422tp/hierarchical"
+license: MIT
+preferred-citation:
+  type: article
+  title: "Tree-Based Text Retrieval via Hierarchical Clustering in RAG Frameworks: Application on Taiwanese Regulations"
+  authors:
+    - family-names: Yu
+      given-names: Chia-Heng
+    - family-names: Tsai
+      given-names: Yen-Lung
+  year: 2025
+  journal: "arXiv preprint arXiv:2506.13607"
+  doi: "10.48550/arXiv.2506.13607"
+  url: "https://arxiv.org/abs/2506.13607"
