@@ -1,135 +1,122 @@
-# Hierarchical RAG Retrieval
+# Tree-Based Text Retrieval via Hierarchical Clustering in RAG Frameworks
 
-`hierarchical-rag-retrieval` is a Python library for building a hierarchical retrieval tree over your own text corpus.
+**Application on Taiwanese Regulations**
 
-The supported public workflow is intentionally small:
+Research code accompanying the 2025 master's thesis of **Chia-Heng Yu (余嘉恆)**, Department of Mathematical Sciences, National Chengchi University, and the preprint by Chia-Heng Yu and Yen-Lung Tsai.
 
-- Build embeddings for your own texts.
-- Create a retrieval tree with `create_ahc_tree(...)`.
-- Query that tree with `tree_search(...)` or `extraction_tree_search(...)`.
-- Reuse the same public API from the demo app and from external projects.
-- Use retrieval-augmented generation workflows on top of the retrieved passages when you connect an LLM in the demo app or your own application.
+[![arXiv](https://img.shields.io/badge/arXiv-2506.13607-b31b1b.svg)](https://arxiv.org/abs/2506.13607)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-## Install
+- **Preprint:** [arXiv:2506.13607](https://arxiv.org/abs/2506.13607) · [PDF](https://arxiv.org/pdf/2506.13607) · [HTML](https://arxiv.org/html/2506.13607v1)
+- **Master's thesis:** [NCCU institutional repository](https://thesis.lib.nccu.edu.tw/thesis/detail/fab3ec3f01eb7bfa55ca585d063646db/) (基於階層式聚類的文本檢索樹於增強式生成系統之應用：以台灣法規為例)
 
-```bash
-pip install hierarchical-rag-retrieval
+## Research motivation
+
+Fixed-size dense retrieval may omit relevant evidence or introduce excessive context. This work investigates adaptive retrieval granularity by selecting a semantically relevant node in a hierarchical clustering tree and returning its descendant leaf passages.
+
+## Method
+
+1. Encode corpus passages with a pretrained multilingual embedding model.
+2. Build a single-linkage agglomerative hierarchical clustering tree using cosine dissimilarity.
+3. Search all nodes with breadth-first search for the closest representation to the query embedding.
+4. Return descendant leaf passages; refine oversized candidate sets by cosine similarity.
+5. Optionally extract key legal issues from a query before retrieval. Use domain-informed prompts for generation.
+
+```mermaid
+flowchart LR
+    A[Corpus passages] --> B[Embeddings]
+    B --> C[Single-linkage tree]
+    Q[Query] --> E[Optional query extraction]
+    E --> F[Query embedding]
+    C --> G[Nearest-node BFS]
+    F --> G
+    G --> H[Leaf passages]
+    H --> I[Conditional filtering]
+    I --> J[LLM response]
 ```
 
-For local development from this repository:
+The initial subtree size is adaptive, although the oversized-candidate refinement still uses a top-k parameter. The search scans the tree; it does not guarantee sublinear retrieval.
 
-```bash
-pip install -e .[dev,app]
-```
+## Experiments
 
-## Quickstart
+The paper compares conventional inner-product retrieval (Origin), hierarchical retrieval (Tree), and hierarchical retrieval with query extraction (Tree+QE). The reported setup uses Taiwanese legal texts, corpus chunk size 200 and overlap 40, multilingual-e5-large embeddings and GPT-4o-mini generation. Evaluation uses expert ratings and recall-weighted F-beta (beta = 4).
 
-```python
-import numpy as np
+Published results relative to Origin (Table 2; one-tailed tests):
 
-from hierarchical_rag import create_ahc_tree, tree_search, WordEmbedding
+| Comparison | Mean difference | p-value | Cohen's d |
+| --- | ---: | ---: | ---: |
+| Tree, total score | +0.416 | 0.027 | 0.458 |
+| Tree+QE, total score | +0.432 | 0.022 | 0.484 |
+| Tree, expert score | +0.700 | 0.050 | 0.387 |
+| Tree+QE, expert score | +0.700 | 0.013 | 0.538 |
 
+These are reported results, not a new replication. See the [paper](https://arxiv.org/html/2506.13607v1) for methodology and limitations.
 
-texts = [
-    "Apple contract renewal terms",
-    "Land ownership transfer procedure",
-    "City planning regulation overview",
-]
-
-embedding_model = WordEmbedding()
-model = embedding_model.load_model()
-vectors = np.asarray(model.encode(texts))
-
-tree_root = create_ahc_tree(vectors, texts)
-
-results = tree_search(
-    tree_root,
-    query="How does land transfer work?",
-    model=model,
-    chunk_size=100,
-    chunk_overlap=20,
-)
-
-for item in results:
-    print(item)
-```
-
-## Supported Public API
-
-```python
-from hierarchical_rag import (
-    DataDealer,
-    RagChunking,
-    WordEmbedding,
-    create_ahc_tree,
-    extraction_tree_search,
-    load_tree,
-    rerank_texts,
-    save_tree,
-    tree_search,
-)
-```
-
-The package no longer exposes the abandoned multi-level retrieval path.
-
-## Demo App
-
-The repository also contains a FastAPI demo that consumes the same public `hierarchical_rag` API.
-
-1. Install the project locally:
-
-```bash
-pip install -e .[dev,app]
-```
-
-2. Set your OpenAI key if you want to use the `/query` endpoint:
-
-```bash
-set OPENAI_API_KEY=your_openai_api_key
-```
-
-3. Start the demo:
-
-```bash
-python -m uvicorn app.main:app --reload
-```
-
-4. Open [http://localhost:8000](http://localhost:8000).
-
-The `/available-texts` route works without an OpenAI key. The `/query` route requires it.
-
-## Data Expectations
-
-The demo app looks for processed corpus files under `data/data_processed/`:
-
-- `{name}.pkl` for the original texts
-- `{name}_embeddings.pkl` for the corresponding vectors
-
-## Development Checks
-
-For local repository checks, install the project first:
-
-```bash
-pip install -e .[dev,app]
-```
-
-Then run the supported checks:
-
-```bash
-pytest tests/test_public_imports.py tests/test_user_workflow.py tests/test_app_smoke.py -v
-```
-
-## Project Structure
+## Repository layout
 
 ```text
-app/                    FastAPI demo app
-src/hierarchical_rag/   Public package
-src/retrieval/          Backward-compatibility wrappers for supported retrieval internals
-src/utils/              Backward-compatibility wrappers for supported utility classes
-src/data_processing/    Backward-compatibility wrappers for supported data helpers
-tests/                  Public API and demo smoke tests
+src/
+  config.py                         Research defaults
+  retrieval/
+    RAGTree_function.py             Tree construction, search and optional reranker
+    generated_function.py          Query extraction and generation prompts
+  utils/
+    query_retrieval.py              Dense-retrieval baseline (FAISS)
+    word_embedding.py               Embeddings
+    word_chunking.py                Text chunking
+  data_processing/
+    data_dealer.py                  Corpus preparation
+data/                               Existing texts and prepared embeddings
+examples/retrieve.py                Minimal retrieval example
+docs/research.md                    Research provenance and limitations
+tests/                              Small deterministic smoke tests
 ```
+
+## Getting started
+
+Use Python 3.10 or 3.11 in a virtual environment.
+
+```bash
+git clone https://github.com/arthur422tp/hierarchical.git
+cd hierarchical
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m examples.retrieve
+```
+
+On Windows PowerShell, activate with `.\.venv\Scripts\Activate.ps1`. The first example run downloads embedding weights. Retrieval alone does not require an OpenAI key. Query extraction and generation require a compatible LangChain LLM client.
+
+## Optional reranker (post-publication extension)
+
+The August 2025 reranker is retained, but disabled by default to distinguish it from the original experiments. It operates only when the number of retrieved candidates exceeds MAX_RESULTS.
+
+```bash
+RERANKER_ENABLE_IN_PIPELINE=true RERANKER_USE_CROSS_ENCODER=true python -m examples.retrieve
+```
+
+Set RERANKER_MODEL_NAME to choose a cross-encoder suitable for the corpus language. If the pipeline is enabled but the cross-encoder is disabled, the optional reranker uses embedding cosine similarity. See [configuration](src/config.py). The example's tiny corpus will not trigger the oversized-candidate branch; this command shows configuration syntax only.
+
+## Research provenance
+
+The repository restores the pre-extension research source from [May 21, 2025](https://github.com/arthur422tp/hierarchical/commit/59b45e3594ec08c456874822c849ace73c2b7f01), with the later BFS implementation and optional reranker from [August 13, 2025](https://github.com/arthur422tp/hierarchical/commit/3b229b81f35c5341298298033f7bf1367b8ad959). The abandoned multi-level index, later packaging and web demo are excluded from this edition; the former state remains in [Git history](https://github.com/arthur422tp/hierarchical/tree/a62787236b763ed2e9fe181f8064b4c802b34b19).
+
+This is research code, not a maintained PyPI product or a verified full reproduction bundle. See [research notes](docs/research.md) and [data notes](data/README.md).
+
+## Citation
+
+```bibtex
+@article{yu2025treebased,
+  title={Tree-Based Text Retrieval via Hierarchical Clustering in RAG Frameworks: Application on Taiwanese Regulations},
+  author={Yu, Chia-Heng and Tsai, Yen-Lung},
+  journal={arXiv preprint arXiv:2506.13607},
+  year={2025},
+  doi={10.48550/arXiv.2506.13607}
+}
+```
+
+For the degree thesis, cite Chia-Heng Yu (2025), National Chengchi University, using the institutional record above. See [CITATION.cff](CITATION.cff).
 
 ## License
 
-MIT. See `LICENSE`.
+Source code: [MIT](LICENSE). Paper and corpus materials may have separate terms. This research is not legal advice.
